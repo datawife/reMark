@@ -72,6 +72,11 @@ code
         self.assertEqual(soup.pre["data-source-line"], "7")
         self.assertEqual(soup.table["data-source-line"], "11")
 
+    def test_multiline_indented_code_and_html_do_not_shift_later_blocks(self):
+        source = "    first\n\n    second\n\n<div>\nraw\n</div>\n\nAfter"
+        found = [(item.line, item.kind) for item in scan_source_blocks(source)]
+        self.assertEqual(found, [(1, "pre"), (5, "html"), (9, "paragraph")])
+
     def test_preview_script_uses_metadata_for_scroll_and_click(self):
         self.assertIn("remarkableScrollToLine", PREVIEW_SCRIPT)
         self.assertIn("closest('[data-source-line]')", PREVIEW_SCRIPT)

@@ -141,14 +141,27 @@ def scan_source_blocks(text):
                 blocks.append(SourceBlock(index + 1, "blockquote"))
             paragraph = False
         elif line.startswith("    "):
-            if not blocks or blocks[-1].kind != "pre" or index == 0 or not lines[index - 1].startswith("    "):
-                blocks.append(SourceBlock(index + 1, "pre"))
+            blocks.append(SourceBlock(index + 1, "pre"))
+            index += 1
+            while index < len(lines):
+                if lines[index].startswith("    "):
+                    index += 1
+                elif (not lines[index].strip() and index + 1 < len(lines)
+                      and lines[index + 1].startswith("    ")):
+                    index += 1
+                else:
+                    break
             paragraph = False
+            continue
         else:
             html = _HTML.match(line)
             if html and html.group(1).lower() in _BLOCK_TAGS:
                 blocks.append(SourceBlock(index + 1, "html"))
+                index += 1
+                while index < len(lines) and lines[index].strip():
+                    index += 1
                 paragraph = False
+                continue
             elif not paragraph:
                 blocks.append(SourceBlock(index + 1, "paragraph"))
                 paragraph = True
