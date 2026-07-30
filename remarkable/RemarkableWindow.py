@@ -210,6 +210,7 @@ class RemarkableWindow(Window):
         self.pdf_error_warning = False
 
         self.window = self.builder.get_object("remarkable_window")
+        self._load_application_css()
         self.window.connect("delete-event", self.window_delete_event)
         self.window.connect("key-press-event", self.on_window_key_press)
         self.documents = []
@@ -217,6 +218,7 @@ class RemarkableWindow(Window):
         container = old_paned.get_parent()
         container.remove(old_paned)
         self.notebook = Gtk.Notebook()
+        self.notebook.get_style_context().add_class("remarkable-notebook")
         self.notebook.set_scrollable(True)
         self.notebook.set_show_border(False)
         self.notebook.connect("switch-page", self.on_switch_page)
@@ -259,6 +261,20 @@ class RemarkableWindow(Window):
         self._quitting = False
         self._build_recent_menu()
         self.new_document()
+
+    def _load_application_css(self):
+        css_path = os.path.join(remarkableconfig.get_data_path(), "ui", "remarkable.css")
+        self.application_css = Gtk.CssProvider()
+        try:
+            self.application_css.load_from_path(css_path)
+        except GLib.Error as error:
+            logger.error("Unable to load application CSS %s: %s", css_path, error)
+            return
+        screen = Gdk.Screen.get_default()
+        if screen is not None:
+            Gtk.StyleContext.add_provider_for_screen(
+                screen, self.application_css,
+                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
     def _bind_document(self, document):
         """Expose the active document through legacy action attributes."""

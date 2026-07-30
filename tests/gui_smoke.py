@@ -66,6 +66,7 @@ def main():
                       "appointment-new-symbolic", "format-text-smaller-symbolic",
                       "format-text-larger-symbolic", "zoom-in-symbolic", "zoom-out-symbolic"):
         assert icon_theme.has_icon(icon_name), "missing theme icon: " + icon_name
+    assert window.notebook.get_style_context().has_class("remarkable-notebook")
     window.check_settings()
     first = window.active_document
     source = "\n\n".join("# Heading {}\n\nParagraph {}".format(i, i) for i in range(80))
