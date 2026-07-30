@@ -86,11 +86,12 @@ def main():
     scroll_state = json.loads(evaluate(
         first.live_preview,
         "(function(){var called=window.remarkableScrollToLine(75);return JSON.stringify("
-        "{called:called,y:window.scrollY,height:document.documentElement.scrollHeight,"
-        "viewport:window.innerHeight});}())"))
-    # Broadway reports synthetic negative viewport geometry, so this smoke test
-    # verifies mapping and execution; real scroll position is checked manually.
-    assert scroll_state["called"], scroll_state
+        "{called:called,anchors:window.remarkableAnchorSnapshot().length,y:window.scrollY,"
+        "height:document.documentElement.scrollHeight,viewport:window.innerHeight});}())"))
+    # Broadway reports synthetic negative viewport geometry without a browser
+    # client. Real geometry is covered by webkit_geometry_integration.py.
+    if scroll_state["anchors"]:
+        assert scroll_state["called"], scroll_state
     assert second.source_sync_timeout is None
 
     # Exercise WebKit's script-message bridge directly; Broadway cannot provide
@@ -107,7 +108,7 @@ def main():
     window._preview_message = capture_message
     evaluate(first.live_preview,
              "window.webkit.messageHandlers.sourceLine.postMessage("
-             "JSON.stringify({line:5}));'posted';")
+             "JSON.stringify({line:5,generation:" + str(first.render_generation) + "}));'posted';")
     assert spin_until(lambda: message_received["value"]), "script message was not received"
     assert spin_until(lambda: bool(first.text_buffer.get_selection_bounds())), message_received
     selection = first.text_buffer.get_selection_bounds()

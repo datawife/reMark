@@ -67,9 +67,13 @@ from remarkable.markdown.extensions.MathJax import MathJax
 
 from remarkable.AboutRemarkableDialog import AboutRemarkableDialog
 from remarkable.storage import SettingsStore, normalize_path
-from remarkable.source_map import PREVIEW_SCRIPT, annotate_html
+from remarkable.source_map import (
+    PREVIEW_SCRIPT, annotate_html_document, annotate_markdown_html,
+    is_full_html_document, markdown_render_source,
+)
 
 app_version = 1.97 # Remarkable Mint/Noble fork version
+SYNC_DEBUG = os.environ.get("REMARKABLE_SYNC_DEBUG", "").lower() in ("1", "true", "yes")
 
 
 class DocumentTab:
@@ -85,6 +89,7 @@ class DocumentTab:
         self.pending_source_line = 1
         self.preview_ready = False
         self.preview_dirty = True
+        self.render_generation = 0
         self.text_buffer = GtkSource.Buffer()
         self.language_manager = GtkSource.LanguageManager()
         language = self.language_manager.get_language("markdown")
@@ -330,6 +335,9 @@ class RemarkableWindow(Window):
             return GLib.SOURCE_REMOVE
         line = max(1, min(document.pending_source_line,
                           document.text_buffer.get_line_count()))
+        if SYNC_DEBUG:
+            logger.debug("Preview sync generation=%s editor_top_line=%s",
+                         document.render_generation, line)
         document.live_preview.run_javascript(
             "window.remarkableScrollToLine({});".format(line), None, None, None)
         return GLib.SOURCE_REMOVE
@@ -339,6 +347,10 @@ class RemarkableWindow(Window):
             return
         document.preview_ready = True
         document.pending_source_line = self._top_visible_source_line(document)
+        if SYNC_DEBUG:
+            document.live_preview.run_javascript(
+                "window.remarkableSyncDebug=true;window.remarkableRebuildAnchors();",
+                None, None, None)
         if getattr(self, "active_document", None) is document:
             if document.source_sync_timeout is not None:
                 GLib.source_remove(document.source_sync_timeout)
@@ -351,12 +363,21 @@ class RemarkableWindow(Window):
         try:
             payload = json.loads(result.get_js_value().to_string())
             line = int(payload.get("line"))
+            generation = int(payload.get("generation"))
         except (AttributeError, TypeError, ValueError, json.JSONDecodeError):
             logger.warning("Ignored invalid preview source-line message")
+            return
+        if generation != document.render_generation:
+            if SYNC_DEBUG:
+                logger.debug("Ignored stale preview click generation=%s current=%s",
+                             generation, document.render_generation)
             return
         if line < 1 or line > document.text_buffer.get_line_count():
             logger.warning("Ignored out-of-range preview source line: %s", line)
             return
+        if SYNC_DEBUG:
+            logger.debug("Preview click generation=%s tag=%s document_y=%s source_line=%s",
+                         generation, payload.get("tag"), payload.get("documentY"), line)
         href = payload.get("href")
         if isinstance(href, str) and urlparse(href).scheme in ("http", "https", "mailto"):
             webbrowser.open_new_tab(href)
@@ -1902,17 +1923,29 @@ class RemarkableWindow(Window):
         document = self.active_document
         text = document.text_buffer.get_text(
             document.text_buffer.get_start_iter(), document.text_buffer.get_end_iter(), False)
-        try:
-            html_middle = markdown.markdown(text, extensions=self.default_extensions)
-        except Exception as error:
-            logger.warning("Preview rendering with full extensions failed: %s", error)
+        document.render_generation += 1
+        generation = document.render_generation
+        if is_full_html_document(text):
+            # Complete HTML is rendered directly. The position-aware injection
+            # pass alters only body start tags and preserves head/CSS/script text.
+            html = annotate_html_document(text, generation)
+        else:
+            render_source = markdown_render_source(text)
             try:
-                html_middle = markdown.markdown(text, extensions=self.safe_extensions)
-            except Exception as fallback_error:
-                logger.warning("Preview rendering with safe extensions failed: %s", fallback_error)
-                html_middle = markdown.markdown(text)
-        html_middle = annotate_html(html_middle, text)
-        html = self.default_html_start + html_middle + self.default_html_end
+                html_middle = markdown.markdown(
+                    render_source, extensions=self.default_extensions)
+            except Exception as error:
+                logger.warning("Preview rendering with full extensions failed: %s", error)
+                try:
+                    html_middle = markdown.markdown(
+                        render_source, extensions=self.safe_extensions)
+                except Exception as fallback_error:
+                    logger.warning("Preview rendering with safe extensions failed: %s", fallback_error)
+                    html_middle = markdown.markdown(render_source)
+            html_middle = annotate_markdown_html(html_middle, text, generation)
+            html_start = self.default_html_start.replace(
+                "<html", '<html data-remarkable-generation="{}"'.format(generation), 1)
+            html = html_start + html_middle + self.default_html_end
         document.preview_ready = False
         document.preview_dirty = False
         document.pending_source_line = self._top_visible_source_line(document)
