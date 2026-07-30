@@ -27,9 +27,13 @@ Check out the [homepage](https://remarkableapp.github.io/linux.html) for more de
 
 ### Linux Mint 22.3 / Ubuntu Noble
 
-The `1.96` fork keeps GTK 3, GtkSourceView 3, WebKitGTK 4.1 and Python 3.
+The `1.97` fork keeps GTK 3, GtkSourceView 3, WebKitGTK 4.1 and Python 3.
 Documents are held in independent `Gtk.Notebook` tabs and command-line/file
 manager requests are forwarded through a single `Gtk.Application` instance.
+Rendered blocks carry source-line metadata: throttled editor scrolling follows
+those blocks in WebKit, and clicking the preview locates and highlights source.
+The toolbar uses theme symbolic icons, while the generated application logo is
+flat neon green (`#39FF14`) and black.
 Settings and the ten most recent files are JSON in
 `$XDG_CONFIG_HOME/remarkable/settings.json` (normally
 `~/.config/remarkable/settings.json`). Legacy `~/.remarkable` settings are
@@ -52,10 +56,10 @@ sudo apt install python3 python3-bs4 python3-gi python3-lxml python3-markdown \
 SOURCE_DATE_EPOCH=1753880400 ./debian/build-deb.sh
 ```
 
-The result is `dist/remarkable_1.96_all.deb`. Install and remove it with:
+The result is `dist/remarkable_1.97_all.deb`. Install and remove it with:
 
 ```sh
-sudo apt install ./dist/remarkable_1.96_all.deb
+sudo apt install ./dist/remarkable_1.97_all.deb
 sudo apt remove remarkable
 ```
 

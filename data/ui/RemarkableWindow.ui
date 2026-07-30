@@ -15,68 +15,68 @@
   </object>
   <object class="GtkImage" id="image_bold">
     <property name="visible">True</property>
-    <property name="can_focus">False</property>
-    <property name="pixbuf">bold.png</property>
+    <property name="icon_name">format-text-bold-symbolic</property>
+    <property name="icon_size">3</property>
   </object>
   <object class="GtkImage" id="image_image">
     <property name="visible">True</property>
-    <property name="can_focus">False</property>
-    <property name="pixbuf">image.png</property>
+    <property name="icon_name">insert-image-symbolic</property>
+    <property name="icon_size">3</property>
   </object>
   <object class="GtkImage" id="image_italic">
     <property name="visible">True</property>
-    <property name="can_focus">False</property>
-    <property name="pixbuf">italic.png</property>
+    <property name="icon_name">format-text-italic-symbolic</property>
+    <property name="icon_size">3</property>
   </object>
   <object class="GtkImage" id="image_link">
     <property name="visible">True</property>
-    <property name="can_focus">False</property>
-    <property name="pixbuf">link.png</property>
+    <property name="icon_name">insert-link-symbolic</property>
+    <property name="icon_size">3</property>
   </object>
   <object class="GtkImage" id="image_new">
     <property name="visible">True</property>
-    <property name="can_focus">False</property>
-    <property name="pixbuf">new.png</property>
+    <property name="icon_name">document-new-symbolic</property>
+    <property name="icon_size">3</property>
   </object>
   <object class="GtkImage" id="image_open">
     <property name="visible">True</property>
-    <property name="can_focus">False</property>
-    <property name="pixbuf">open.png</property>
+    <property name="icon_name">document-open-symbolic</property>
+    <property name="icon_size">3</property>
   </object>
   <object class="GtkImage" id="image_redo">
     <property name="visible">True</property>
-    <property name="can_focus">False</property>
-    <property name="pixbuf">redo.png</property>
+    <property name="icon_name">edit-redo-symbolic</property>
+    <property name="icon_size">3</property>
   </object>
   <object class="GtkImage" id="image_save">
     <property name="visible">True</property>
-    <property name="can_focus">False</property>
-    <property name="pixbuf">save.png</property>
+    <property name="icon_name">document-save-symbolic</property>
+    <property name="icon_size">3</property>
   </object>
   <object class="GtkImage" id="image_strikethrough">
     <property name="visible">True</property>
-    <property name="can_focus">False</property>
-    <property name="pixbuf">strikethrough.png</property>
+    <property name="icon_name">format-text-strikethrough-symbolic</property>
+    <property name="icon_size">3</property>
   </object>
   <object class="GtkImage" id="image_timestamp">
     <property name="visible">True</property>
-    <property name="can_focus">False</property>
-    <property name="pixbuf">timestamp.png</property>
+    <property name="icon_name">appointment-new-symbolic</property>
+    <property name="icon_size">3</property>
   </object>
   <object class="GtkImage" id="image_undo">
     <property name="visible">True</property>
-    <property name="can_focus">False</property>
-    <property name="pixbuf">undo.png</property>
+    <property name="icon_name">edit-undo-symbolic</property>
+    <property name="icon_size">3</property>
   </object>
   <object class="GtkImage" id="image_zoom_in">
     <property name="visible">True</property>
-    <property name="can_focus">False</property>
-    <property name="pixbuf">zoom-in.png</property>
+    <property name="icon_name">zoom-in-symbolic</property>
+    <property name="icon_size">3</property>
   </object>
   <object class="GtkImage" id="image_zoom_out">
     <property name="visible">True</property>
-    <property name="can_focus">False</property>
-    <property name="pixbuf">zoom-out.png</property>
+    <property name="icon_name">zoom-out-symbolic</property>
+    <property name="icon_size">3</property>
   </object>
   <object class="RemarkableWindow" id="remarkable_window">
     <property name="can_focus">False</property>

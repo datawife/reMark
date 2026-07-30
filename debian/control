@@ -1,5 +1,5 @@
 Package: remarkable
-Version: 1.96
+Version: 1.97
 Architecture: all
 Maintainer: Remarkable Mint maintainers <maintainers@remarkable.invalid>
 Depends: python3, python3-bs4, python3-gi, python3-lxml, python3-markdown, python3-pdfkit, gir1.2-gtk-3.0, gir1.2-gtksource-3.0, gir1.2-webkit2-4.1, wkhtmltopdf

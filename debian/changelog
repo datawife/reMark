@@ -1,3 +1,11 @@
+remarkable (1.97) noble; urgency=medium
+
+  * Add source-aware preview synchronization and click-to-source navigation.
+  * Use theme symbolic toolbar icons and a flat neon-green/black logo.
+  * Remove obsolete Gtk.main_quit lifecycle handlers.
+
+ -- Remarkable Mint maintainers <maintainers@remarkable.invalid>  Thu, 31 Jul 2025 13:00:00 +0000
+
 remarkable (1.96) noble; urgency=medium
 
   * Add a single-instance Gtk.Application and tabbed document interface.
