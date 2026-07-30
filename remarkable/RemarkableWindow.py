@@ -29,7 +29,9 @@ gi.require_version('WebKit2', '4.1')
 from bs4 import BeautifulSoup
 from gi.repository import Gdk, GLib, Gtk, GtkSource, Pango, WebKit2
 from locale import gettext as _
+from urllib.parse import urlparse
 from urllib.request import urlopen
+import json
 import markdown
 import os
 import pdfkit
@@ -38,7 +40,6 @@ import tempfile
 import traceback
 from remarkable import styles
 import unicodedata
-import warnings
 from remarkable.findBar import FindBar
 
 # Check if gtkspellcheck is installed
@@ -52,8 +53,7 @@ except:
 import logging
 logger = logging.getLogger('remarkable')
 
-# Ignore warnings re. scroll handler (temp. fix) && starting GTK warning
-warnings.filterwarnings("ignore", ".*has no handler with id.*")
+# Ignore the harmless GTK startup warning retained by older dependencies.
 
 from remarkable_lib import Window, remarkableconfig
 
@@ -67,8 +67,9 @@ from remarkable.markdown.extensions.MathJax import MathJax
 
 from remarkable.AboutRemarkableDialog import AboutRemarkableDialog
 from remarkable.storage import SettingsStore, normalize_path
+from remarkable.source_map import PREVIEW_SCRIPT, annotate_html
 
-app_version = 1.96 # Remarkable Mint/Noble fork version
+app_version = 1.97 # Remarkable Mint/Noble fork version
 
 
 class DocumentTab:
@@ -79,6 +80,11 @@ class DocumentTab:
         self.name = path or "Untitled"
         self.editor_position = 0
         self.preview_timeout = None
+        self.source_sync_timeout = None
+        self.highlight_timeout = None
+        self.pending_source_line = 1
+        self.preview_ready = False
+        self.preview_dirty = True
         self.text_buffer = GtkSource.Buffer()
         self.language_manager = GtkSource.LanguageManager()
         language = self.language_manager.get_language("markdown")
@@ -89,7 +95,19 @@ class DocumentTab:
         self.text_view.set_auto_indent(True)
         self.text_view.set_wrap_mode(Gtk.WrapMode.WORD)
         self.text_view.connect("key-press-event", owner.cursor_ctrl_arrow_rtl_fix)
-        self.live_preview = WebKit2.WebView()
+        self.content_manager = WebKit2.UserContentManager()
+        self.content_manager.register_script_message_handler("sourceLine")
+        self.content_manager.connect(
+            "script-message-received::sourceLine",
+            lambda manager, result: owner._preview_message(self, result))
+        script = WebKit2.UserScript.new(
+            PREVIEW_SCRIPT, WebKit2.UserContentInjectedFrames.TOP_FRAME,
+            WebKit2.UserScriptInjectionTime.END, None, None)
+        self.content_manager.add_script(script)
+        self.live_preview = WebKit2.WebView.new_with_user_content_manager(
+            self.content_manager)
+        self.live_preview.connect(
+            "load-changed", lambda view, event: owner._preview_load_changed(self, event))
         self.scrolledwindow_text_view = Gtk.ScrolledWindow()
         self.scrolledwindow_text_view.add(self.text_view)
         self.scrolledwindow_live_preview = Gtk.ScrolledWindow()
@@ -213,8 +231,7 @@ class RemarkableWindow(Window):
         self.active_document = document
         for name in ("name", "editor_position", "text_buffer", "text_view",
                      "live_preview", "scrolledwindow_text_view",
-                     "scrolledwindow_live_preview", "paned", "undo_manager",
-                     "tv_scrolled", "lp_scrolled_fix"):
+                     "scrolledwindow_live_preview", "paned", "undo_manager"):
             setattr(self, name, getattr(document, name))
         self.findbar.set_text_view(document.text_view)
         self.window.set_title("Remarkable: " + document.display_name)
@@ -250,15 +267,12 @@ class RemarkableWindow(Window):
         document.undo_manager.connect("can-redo-changed", lambda _manager: self._history_changed(document))
         document.tv_scrolled = document.scrolledwindow_text_view.get_vadjustment().connect(
             "value-changed", lambda adjustment: self._document_scrolled(document, adjustment))
-        document.lp_scrolled_fix = document.scrolledwindow_live_preview.get_vadjustment().connect(
-            "value-changed", self.scrollPreviewToFix)
-        document.scrolledwindow_live_preview.get_vadjustment().set_lower(1)
         self.documents.append(document)
         page = self.notebook.append_page(document.paned, document.tab_widget)
         self.notebook.set_tab_reorderable(document.paned, True)
+        document.paned.show_all()
         self.notebook.set_current_page(page)
         self._bind_document(document)
-        document.paned.show_all()
         document.text_view.grab_focus()
         self._schedule_preview(document)
         return document
@@ -270,6 +284,7 @@ class RemarkableWindow(Window):
 
     def _document_changed(self, document):
         document.update_label()
+        document.preview_dirty = True
         if getattr(self, "active_document", None) is not document:
             return
         self.window.set_title(("*" if document.text_buffer.get_modified() else "")
@@ -291,8 +306,81 @@ class RemarkableWindow(Window):
         return GLib.SOURCE_REMOVE
 
     def _document_scrolled(self, document, adjustment):
+        if getattr(self, "active_document", None) is not document:
+            return
+        document.pending_source_line = self._top_visible_source_line(document)
+        if document.source_sync_timeout is None:
+            document.source_sync_timeout = GLib.timeout_add(
+                45, self._flush_source_sync, document)
+
+    @staticmethod
+    def _top_visible_source_line(document):
+        try:
+            visible = document.text_view.get_visible_rect()
+            line_iter, _line_top = document.text_view.get_line_at_y(visible.y)
+            return line_iter.get_line() + 1
+        except (TypeError, AttributeError):
+            cursor = document.text_buffer.get_iter_at_mark(document.text_buffer.get_insert())
+            return cursor.get_line() + 1
+
+    def _flush_source_sync(self, document):
+        document.source_sync_timeout = None
+        if (getattr(self, "active_document", None) is not document
+                or not document.preview_ready or not document.live_preview.get_visible()):
+            return GLib.SOURCE_REMOVE
+        line = max(1, min(document.pending_source_line,
+                          document.text_buffer.get_line_count()))
+        document.live_preview.run_javascript(
+            "window.remarkableScrollToLine({});".format(line), None, None, None)
+        return GLib.SOURCE_REMOVE
+
+    def _preview_load_changed(self, document, event):
+        if event != WebKit2.LoadEvent.FINISHED:
+            return
+        document.preview_ready = True
+        document.pending_source_line = self._top_visible_source_line(document)
         if getattr(self, "active_document", None) is document:
-            self.scrollPreviewTo(adjustment)
+            if document.source_sync_timeout is not None:
+                GLib.source_remove(document.source_sync_timeout)
+            document.source_sync_timeout = GLib.timeout_add(
+                30, self._flush_source_sync, document)
+
+    def _preview_message(self, document, result):
+        if getattr(self, "active_document", None) is not document:
+            return
+        try:
+            payload = json.loads(result.get_js_value().to_string())
+            line = int(payload.get("line"))
+        except (AttributeError, TypeError, ValueError, json.JSONDecodeError):
+            logger.warning("Ignored invalid preview source-line message")
+            return
+        if line < 1 or line > document.text_buffer.get_line_count():
+            logger.warning("Ignored out-of-range preview source line: %s", line)
+            return
+        href = payload.get("href")
+        if isinstance(href, str) and urlparse(href).scheme in ("http", "https", "mailto"):
+            webbrowser.open_new_tab(href)
+        self._locate_source_line(document, line)
+
+    def _locate_source_line(self, document, line):
+        start = document.text_buffer.get_iter_at_line(line - 1)
+        end = start.copy()
+        if not end.forward_line():
+            end = document.text_buffer.get_end_iter()
+        document.text_buffer.select_range(start, end)
+        document.text_view.scroll_to_iter(start, 0.15, True, 0.5, 0.5)
+        document.text_view.grab_focus()
+        if document.highlight_timeout is not None:
+            GLib.source_remove(document.highlight_timeout)
+        document.highlight_timeout = GLib.timeout_add(
+            700, self._clear_source_highlight, document, line)
+
+    def _clear_source_highlight(self, document, line):
+        document.highlight_timeout = None
+        selection = document.text_buffer.get_selection_bounds()
+        if selection and selection[0].get_line() == line - 1:
+            document.text_buffer.place_cursor(selection[0])
+        return GLib.SOURCE_REMOVE
 
     def on_switch_page(self, notebook, page, page_num):
         document = next((item for item in self.documents if item.paned is page), None)
@@ -302,7 +390,13 @@ class RemarkableWindow(Window):
             self.active_document.editor_position = self.editor_position
         self._bind_document(document)
         self.update_status_bar(self)
-        self._schedule_preview(document)
+        if document.preview_dirty or not document.preview_ready:
+            self._schedule_preview(document)
+        else:
+            document.pending_source_line = self._top_visible_source_line(document)
+            if document.source_sync_timeout is None:
+                document.source_sync_timeout = GLib.timeout_add(
+                    30, self._flush_source_sync, document)
         document.text_view.grab_focus()
 
     def on_window_key_press(self, widget, event):
@@ -322,8 +416,11 @@ class RemarkableWindow(Window):
     def close_document(self, document):
         if document.text_buffer.get_modified() and not self._confirm_close(document):
             return False
-        if document.preview_timeout is not None:
-            GLib.source_remove(document.preview_timeout)
+        for timeout_name in ("preview_timeout", "source_sync_timeout", "highlight_timeout"):
+            timeout = getattr(document, timeout_name)
+            if timeout is not None:
+                GLib.source_remove(timeout)
+                setattr(document, timeout_name, None)
         page = self.notebook.page_num(document.paned)
         if page >= 0:
             self.notebook.remove_page(page)
@@ -564,25 +661,6 @@ class RemarkableWindow(Window):
             self.update_live_preview(self)
         except:
             print("Couldn't choose previously selected style")
-
-    def scrollPreviewToFix(self, widget):
-        self.scrolledwindow_live_preview.get_vadjustment().disconnect(self.lp_scrolled_fix)
-        value = self.scrolledwindow_live_preview.get_vadjustment().get_value()
-        if value == 0: # Fix
-            self.scrollPreviewTo(self)
-        else:
-            pass # Something better?
-
-    def scrollPreviewTo(self, widget):
-        self.scrolledwindow_live_preview.get_vadjustment().disconnect(self.lp_scrolled_fix)
-        value = self.scrolledwindow_text_view.get_vadjustment().get_value()
-        upper_edit = self.scrolledwindow_text_view.get_vadjustment().get_upper()
-        preview_upper = self.scrolledwindow_live_preview.get_vadjustment().get_upper()
-        if value >= upper_edit - self.scrolledwindow_text_view.get_vadjustment().get_page_size():
-            self.scrolledwindow_live_preview.get_vadjustment().set_value(preview_upper - self.scrolledwindow_live_preview.get_vadjustment().get_page_size())
-        else:
-            self.scrolledwindow_live_preview.get_vadjustment().set_value(value / upper_edit * preview_upper)
-        self.lp_scrolled_fix = self.scrolledwindow_live_preview.get_vadjustment().connect("value-changed", self.scrollPreviewToFix)
 
     def on_menuitem_numbered_list_activate(self, widget):
         if self.text_buffer.get_has_selection():
@@ -882,8 +960,6 @@ class RemarkableWindow(Window):
         application = self.window.get_application()
         if application is not None:
             application.quit()
-        else:
-            Gtk.main_quit()
 
     def on_menuitem_undo_activate(self, widget):
         self.undo(self)
@@ -905,13 +981,13 @@ class RemarkableWindow(Window):
         self.live_preview.set_zoom_level((1+self.zoom_steps)*self.live_preview.get_zoom_level())
         self.remarkable_settings['zoom-level'] = self.live_preview.get_zoom_level()
         self.write_settings()
-        self.scrollPreviewToFix(self)
+        self._document_scrolled(self.active_document, None)
 
     def zoom_out(self):
         self.live_preview.set_zoom_level((1-self.zoom_steps)*self.live_preview.get_zoom_level())
         self.remarkable_settings['zoom-level'] = self.live_preview.get_zoom_level()
         self.write_settings()
-        self.scrollPreviewToFix(self)
+        self._document_scrolled(self.active_document, None)
 
     def on_toolbutton_zoom_in_clicked(self, widget):
         self.zoom_in()
@@ -1601,6 +1677,8 @@ class RemarkableWindow(Window):
         self.default_html_start = '<!doctype HTML><html><head><meta charset="utf-8"><title>Made with Remarkable!</title><link rel="stylesheet" href="' + self.media_path + 'highlightjs.default.min.css">'
         self.default_html_start += "<style type='text/css'>" + styles.get() + "</style>"
         self.default_html_start += "</head><body>"
+        for document in self.documents:
+            document.preview_dirty = True
 
     def on_menuitem_dark_activate(self, widget):
         styles.set(styles.dark)
@@ -1820,20 +1898,28 @@ class RemarkableWindow(Window):
         self.status_message = "Lines: " + str(lines) + ", " + "Words: " + str(word_count) + ", Characters: " + str(chars)
         self.statusbar.push(self.context_id, self.status_message)
 
-    def update_live_preview(self, widet):
-        text = self.text_buffer.get_text(self.text_buffer.get_start_iter(), self.text_buffer.get_end_iter(), False)
+    def update_live_preview(self, widget):
+        document = self.active_document
+        text = document.text_buffer.get_text(
+            document.text_buffer.get_start_iter(), document.text_buffer.get_end_iter(), False)
         try:
             html_middle = markdown.markdown(text, extensions=self.default_extensions)
-        except Exception as e:
-            print(e)
+        except Exception as error:
+            logger.warning("Preview rendering with full extensions failed: %s", error)
             try:
                 html_middle = markdown.markdown(text, extensions=self.safe_extensions)
-            except:
+            except Exception as fallback_error:
+                logger.warning("Preview rendering with safe extensions failed: %s", fallback_error)
                 html_middle = markdown.markdown(text)
+        html_middle = annotate_html(html_middle, text)
         html = self.default_html_start + html_middle + self.default_html_end
+        document.preview_ready = False
+        document.preview_dirty = False
+        document.pending_source_line = self._top_visible_source_line(document)
 
-        # Update the display, supporting relative paths to local images
-        self.live_preview.load_html(html, "file://{}".format(os.path.abspath(self.name)))
+        # Update the display, supporting relative paths to local images.
+        document.live_preview.load_html(
+            html, "file://{}".format(os.path.abspath(document.name)))
 
     """
         This function suppresses the messages from the WebKit (live preview) console
