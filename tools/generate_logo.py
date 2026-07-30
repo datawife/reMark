@@ -4,6 +4,7 @@
 No geometry is generated here. The SVG is changed by literal palette
 substitution, and raster output is recolored from the original canonical PNG so
 its 256px alpha mask and antialiasing remain byte-for-byte geometrically equal.
+The replacement accent is the Pi GUI logo color, #C7ED72.
 """
 
 from pathlib import Path
@@ -23,14 +24,14 @@ ARTIFACT_DIR = ROOT / "tests" / "artifacts" / "eink"
 # colored field referred to as green in the palette requirements.
 ORIGINAL_ACCENT = (76, 193, 255)
 ORIGINAL_WHITE = (255, 255, 255)
-LIME = (57, 255, 20)
+GUI_ACCENT = (199, 237, 114)  # Pi GUI logo accent: #C7ED72
 BLACK = (0, 0, 0)
 
 
 def recolor_svg(source):
     """Perform only the two requested case-insensitive palette substitutions."""
-    return (source.replace("#4cc1ff", "#39FF14")
-                  .replace("#4CC1FF", "#39FF14")
+    return (source.replace("#4cc1ff", "#C7ED72")
+                  .replace("#4CC1FF", "#C7ED72")
                   .replace("#ffffff", "#000000")
                   .replace("#FFFFFF", "#000000"))
 
@@ -44,9 +45,9 @@ def _recolor_pixel(pixel):
                                                          ORIGINAL_ACCENT, delta))
     numerator = max(0, min(denominator, numerator))
     # Preserve antialias mixtures between the original accent and white while
-    # substituting lime and black as their exact endpoints.
+    # substituting the GUI accent and black as their exact endpoints.
     mapped = tuple((channel * (denominator - numerator) + denominator // 2) // denominator
-                   for channel in LIME)
+                   for channel in GUI_ACCENT)
     return mapped + (alpha,)
 
 

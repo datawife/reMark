@@ -6,7 +6,7 @@ from xml.etree import ElementTree
 from PIL import Image, ImageOps, ImageStat
 
 from tools.generate_logo import (  # type: ignore
-    ARTIFACT_DIR, BLACK, ICON_SIZES, LIME, SOURCE_PNG, SOURCE_SVG,
+    ARTIFACT_DIR, BLACK, GUI_ACCENT, ICON_SIZES, SOURCE_PNG, SOURCE_SVG,
     TARGET_SVG, recolor_raster, recolor_svg, resize,
 )
 
@@ -43,7 +43,9 @@ class LogoTests(unittest.TestCase):
         target = TARGET_SVG.read_text(encoding="utf-8")
         ElementTree.fromstring(target)
         self.assertEqual(target, recolor_svg(original))
-        self.assertEqual(target.replace("#39FF14", "#4cc1ff").replace("#000000", "#ffffff"),
+        self.assertIn("#C7ED72", target)
+        self.assertNotIn("#39FF14", target)
+        self.assertEqual(target.replace("#C7ED72", "#4cc1ff").replace("#000000", "#ffffff"),
                          original)
 
     def test_canonical_256_alpha_mask_canvas_and_antialiasing_are_unchanged(self):
@@ -64,7 +66,7 @@ class LogoTests(unittest.TestCase):
         white_indices = [index for index, pixel in enumerate(source_pixels)
                          if pixel[:3] == (255, 255, 255) and pixel[3] == 255]
         self.assertTrue(accent_indices and white_indices)
-        self.assertTrue(all(target_pixels[index][:3] == LIME for index in accent_indices))
+        self.assertTrue(all(target_pixels[index][:3] == GUI_ACCENT for index in accent_indices))
         self.assertTrue(all(target_pixels[index][:3] == BLACK for index in white_indices))
 
     def test_all_required_sizes_are_deterministic_and_recognizable(self):
@@ -89,9 +91,10 @@ class LogoTests(unittest.TestCase):
                 self.assertGreater(lime, size * size * 0.25)
 
     def test_grayscale_luminance_and_contrast_remain_strong(self):
-        lime_luminance = 0.2126 * LIME[0] + 0.7152 * LIME[1] + 0.0722 * LIME[2]
+        accent_luminance = (0.2126 * GUI_ACCENT[0] + 0.7152 * GUI_ACCENT[1]
+                            + 0.0722 * GUI_ACCENT[2])
         black_luminance = 0.0
-        self.assertGreater(lime_luminance - black_luminance, 180)
+        self.assertGreater(accent_luminance - black_luminance, 180)
         gray = composite_gray(self.recolored)
         self.assertLess(min(gray.getdata()), 5)
         self.assertGreater(ImageStat.Stat(gray).extrema[0][1], 250)

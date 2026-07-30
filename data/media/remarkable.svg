@@ -98,7 +98,7 @@
        x2="0" />
   </defs>
   <g
-     style="fill:#39FF14;fill-opacity:1;fill-rule:evenodd"
+     style="fill:#C7ED72;fill-opacity:1;fill-rule:evenodd"
      id="g18"
      transform="matrix(2.7826563,0,0,2.7826563,-0.78470909,-0.78470915)">
     <rect
@@ -107,7 +107,7 @@
        y="0.28200001"
        rx="6.4910002"
        height="12.982"
-       style="opacity:0.5;fill:#39FF14;fill-opacity:1"
+       style="opacity:0.5;fill:#C7ED72;fill-opacity:1"
        id="rect20" />
     <rect
        width="11.853"
@@ -115,7 +115,7 @@
        y="0.847"
        rx="5.9260001"
        height="11.853"
-       style="fill:#39FF14;fill-opacity:1"
+       style="fill:#C7ED72;fill-opacity:1"
        id="rect22" />
   </g>
   <g
