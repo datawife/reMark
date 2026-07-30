@@ -17,6 +17,7 @@ DEFAULT_SETTINGS = {
     "vertical": False,
     "word-wrap": True,
     "zoom-level": 1,
+    "editor-zoom": 1.0,
     "rtl": False,
     "recent-files": [],
 }

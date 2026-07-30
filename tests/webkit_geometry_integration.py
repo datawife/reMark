@@ -154,10 +154,44 @@ def main():
     html.text_buffer.place_cursor(html.text_buffer.get_start_iter())
     evaluate(html.live_preview,
              "window.webkit.messageHandlers.sourceLine.postMessage(JSON.stringify("
-             "{line:79,generation:%d}));'stale';" % old_generation)
+             "{line:79,generation:%d,previewScrollY:window.scrollY}));'stale';" % old_generation)
     spin_until(lambda: False, timeout=0.15)
     assert not html.text_buffer.get_selection_bounds(), "stale click message was accepted"
     click_id(window, html, "third", 79)
+
+    feedback = load_source(window, FIXTURES / "preview-click-feedback.html")
+    click_result = json.loads(evaluate(feedback.live_preview, """
+      (function () {
+        var element = document.getElementById('important');
+        element.scrollIntoView({block: 'center'});
+        var before = window.scrollY;
+        var rect = element.getBoundingClientRect();
+        var x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+        element.dispatchEvent(new MouseEvent('click', {
+          bubbles: true, clientX: x, clientY: y
+        }));
+        return JSON.stringify({before: before,
+          mapped: window.remarkableSourceAtPoint(x, y).line});
+      }())
+    """))
+    assert click_result["mapped"] == 388, click_result
+    assert spin_until(lambda: bool(feedback.text_buffer.get_selection_bounds()))
+    assert feedback.text_buffer.get_selection_bounds()[0].get_line() == 387
+    assert feedback.editor_scroll_origin == "preview-click"
+    assert spin_until(lambda: not feedback.sync_suppressed, timeout=3)
+    assert feedback.editor_scroll_origin is None
+    after_click_y = float(evaluate(feedback.live_preview, "String(window.scrollY)"))
+    assert abs(after_click_y - click_result["before"]) <= 2, (click_result, after_click_y)
+    editor_top = window._top_visible_source_line(feedback)
+    assert editor_top < 388 and editor_top > 340, editor_top
+
+    # Once click-origin scrolling settles, an ordinary editor scroll immediately
+    # drives the preview again.
+    feedback.text_view.scroll_to_iter(
+        feedback.text_buffer.get_iter_at_line(100), 0.0, True, 0.0, 0.0)
+    spin_until(lambda: False, timeout=0.4)
+    manual_scroll_y = float(evaluate(feedback.live_preview, "String(window.scrollY)"))
+    assert manual_scroll_y < after_click_y - 500, (manual_scroll_y, after_click_y)
 
     markdown_doc = window.new_document()
     window.notebook.set_current_page(window.notebook.page_num(markdown_doc.paned))

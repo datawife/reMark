@@ -32,6 +32,7 @@ from locale import gettext as _
 from urllib.parse import urlparse
 from urllib.request import urlopen
 import json
+import math
 import markdown
 import os
 import pdfkit
@@ -74,6 +75,9 @@ from remarkable.source_map import (
 
 app_version = 1.97 # Remarkable Mint/Noble fork version
 SYNC_DEBUG = os.environ.get("REMARKABLE_SYNC_DEBUG", "").lower() in ("1", "true", "yes")
+EDITOR_ZOOM_MIN = 0.5
+EDITOR_ZOOM_MAX = 3.0
+EDITOR_ZOOM_STEP = 0.1
 
 
 class DocumentTab:
@@ -90,6 +94,14 @@ class DocumentTab:
         self.preview_ready = False
         self.preview_dirty = True
         self.render_generation = 0
+        self.sync_suppression_token = 0
+        self.sync_suppressed = False
+        self.sync_settle_timeout = None
+        self.sync_settle_cycles = 0
+        self.sync_stable_cycles = 0
+        self.sync_last_adjustment = None
+        self.preserved_preview_y = None
+        self.editor_scroll_origin = None
         self.text_buffer = GtkSource.Buffer()
         self.language_manager = GtkSource.LanguageManager()
         language = self.language_manager.get_language("markdown")
@@ -100,6 +112,8 @@ class DocumentTab:
         self.text_view.set_auto_indent(True)
         self.text_view.set_wrap_mode(Gtk.WrapMode.WORD)
         self.text_view.connect("key-press-event", owner.cursor_ctrl_arrow_rtl_fix)
+        self.text_view.connect(
+            "scroll-event", lambda view, event: owner._manual_editor_scroll(self, event))
         self.content_manager = WebKit2.UserContentManager()
         self.content_manager.register_script_message_handler("sourceLine")
         self.content_manager.connect(
@@ -165,6 +179,8 @@ class RemarkableWindow(Window):
 
         self.is_fullscreen = False
         self.zoom_steps = 0.1
+        self.editor_zoom = 1.0
+        self.font = "Sans 10"
         self.editor_position = 0
         self.settings_store = SettingsStore()
         self.path = str(self.settings_store.path.parent)
@@ -212,6 +228,19 @@ class RemarkableWindow(Window):
         self.toolbutton_undo.set_sensitive(False)
         self.toolbutton_redo = self.builder.get_object("toolbutton_redo")
         self.toolbutton_redo.set_sensitive(False)
+        icon_theme = Gtk.IconTheme.get_default()
+        icon_theme.append_search_path(
+            os.path.join(remarkableconfig.get_data_path(), "icons"))
+        self.builder.get_object("image_editor_zoom_out").set_from_icon_name(
+            "format-text-smaller-symbolic", Gtk.IconSize.LARGE_TOOLBAR)
+        self.builder.get_object("image_editor_zoom_in").set_from_icon_name(
+            "format-text-larger-symbolic", Gtk.IconSize.LARGE_TOOLBAR)
+        self.toolbutton_editor_zoom_out = self.builder.get_object("toolbutton_editor_zoom_out")
+        self.toolbutton_editor_zoom_in = self.builder.get_object("toolbutton_editor_zoom_in")
+        self.toolbutton_editor_zoom_out.get_accessible().set_name(
+            "Decrease editor text size")
+        self.toolbutton_editor_zoom_in.get_accessible().set_name(
+            "Increase editor text size")
 
         self.statusbar = self.builder.get_object("statusbar")
         self.context_id = self.statusbar.get_context_id("main status bar")
@@ -258,9 +287,7 @@ class RemarkableWindow(Window):
             if not self.remarkable_settings.get("live-preview", True):
                 document.paned.remove(document.scrolledwindow_live_preview)
                 document.live_preview.set_visible(False)
-            font = self.remarkable_settings.get("font")
-            if font:
-                document.text_view.override_font(Pango.FontDescription(font))
+        self._apply_editor_font(document)
         if spellcheck_enabled:
             try:
                 document.spellchecker = SpellChecker(
@@ -313,10 +340,84 @@ class RemarkableWindow(Window):
     def _document_scrolled(self, document, adjustment):
         if getattr(self, "active_document", None) is not document:
             return
+        if document.sync_suppressed:
+            self._restore_preserved_preview(document)
+            return
         document.pending_source_line = self._top_visible_source_line(document)
         if document.source_sync_timeout is None:
             document.source_sync_timeout = GLib.timeout_add(
                 45, self._flush_source_sync, document)
+
+    def _manual_editor_scroll(self, document, event):
+        """A real wheel/touchpad event immediately ends click-origin suppression."""
+        if document.sync_suppressed:
+            self._end_preview_click_scroll(
+                document, document.sync_suppression_token, restore=False)
+        return False
+
+    def _begin_preview_click_scroll(self, document, preview_y):
+        document.sync_suppression_token += 1
+        token = document.sync_suppression_token
+        document.sync_suppressed = True
+        document.editor_scroll_origin = "preview-click"
+        document.preserved_preview_y = preview_y
+        document.sync_settle_cycles = 0
+        document.sync_stable_cycles = 0
+        adjustment = document.scrolledwindow_text_view.get_vadjustment()
+        document.sync_last_adjustment = adjustment.get_value()
+        if document.source_sync_timeout is not None:
+            GLib.source_remove(document.source_sync_timeout)
+            document.source_sync_timeout = None
+        if document.sync_settle_timeout is not None:
+            GLib.source_remove(document.sync_settle_timeout)
+        document.sync_settle_timeout = GLib.timeout_add(
+            16, self._settle_preview_click_scroll, document, token)
+        self._restore_preserved_preview(document)
+        return token
+
+    def _restore_preserved_preview(self, document):
+        if (document.preserved_preview_y is None or not document.preview_ready
+                or getattr(self, "active_document", None) is not document):
+            return
+        document.live_preview.run_javascript(
+            "window.scrollTo(0, {});".format(document.preserved_preview_y),
+            None, None, None)
+
+    def _settle_preview_click_scroll(self, document, token):
+        if not document.sync_suppressed or token != document.sync_suppression_token:
+            document.sync_settle_timeout = None
+            return GLib.SOURCE_REMOVE
+        adjustment = document.scrolledwindow_text_view.get_vadjustment()
+        value = adjustment.get_value()
+        document.sync_settle_cycles += 1
+        if (document.sync_last_adjustment is not None
+                and abs(value - document.sync_last_adjustment) < 0.25):
+            document.sync_stable_cycles += 1
+        else:
+            document.sync_stable_cycles = 0
+            document.sync_last_adjustment = value
+        self._restore_preserved_preview(document)
+        # Stability, rather than elapsed time alone, ends suppression. The bound
+        # prevents a broken adjustment from leaving a tab suppressed forever.
+        if document.sync_stable_cycles >= 4 or document.sync_settle_cycles >= 40:
+            self._end_preview_click_scroll(
+                document, token, restore=True, from_settle=True)
+            return GLib.SOURCE_REMOVE
+        return GLib.SOURCE_CONTINUE
+
+    def _end_preview_click_scroll(self, document, token, restore=True,
+                                  from_settle=False):
+        if token != document.sync_suppression_token:
+            return
+        if restore:
+            self._restore_preserved_preview(document)
+        timeout = document.sync_settle_timeout
+        if timeout is not None and not from_settle:
+            GLib.source_remove(timeout)
+        document.sync_settle_timeout = None
+        document.sync_suppressed = False
+        document.editor_scroll_origin = None
+        document.preserved_preview_y = None
 
     @staticmethod
     def _top_visible_source_line(document):
@@ -364,6 +465,7 @@ class RemarkableWindow(Window):
             payload = json.loads(result.get_js_value().to_string())
             line = int(payload.get("line"))
             generation = int(payload.get("generation"))
+            preview_y = float(payload.get("previewScrollY"))
         except (AttributeError, TypeError, ValueError, json.JSONDecodeError):
             logger.warning("Ignored invalid preview source-line message")
             return
@@ -381,9 +483,13 @@ class RemarkableWindow(Window):
         href = payload.get("href")
         if isinstance(href, str) and urlparse(href).scheme in ("http", "https", "mailto"):
             webbrowser.open_new_tab(href)
-        self._locate_source_line(document, line)
+        if not math.isfinite(preview_y) or preview_y < 0:
+            logger.warning("Ignored invalid preview scroll position: %s", preview_y)
+            return
+        self._locate_source_line(document, line, preview_y)
 
-    def _locate_source_line(self, document, line):
+    def _locate_source_line(self, document, line, preview_y):
+        self._begin_preview_click_scroll(document, preview_y)
         start = document.text_buffer.get_iter_at_line(line - 1)
         end = start.copy()
         if not end.forward_line():
@@ -437,7 +543,8 @@ class RemarkableWindow(Window):
     def close_document(self, document):
         if document.text_buffer.get_modified() and not self._confirm_close(document):
             return False
-        for timeout_name in ("preview_timeout", "source_sync_timeout", "highlight_timeout"):
+        for timeout_name in ("preview_timeout", "source_sync_timeout", "highlight_timeout",
+                             "sync_settle_timeout"):
             timeout = getattr(document, timeout_name)
             if timeout is not None:
                 GLib.source_remove(timeout)
@@ -637,6 +744,8 @@ class RemarkableWindow(Window):
 
         if 'zoom-level' in self.remarkable_settings:
             self.live_preview.set_zoom_level(self.remarkable_settings['zoom-level'])
+        self.editor_zoom = self._clamp_editor_zoom(
+            self.remarkable_settings.get('editor-zoom', 1.0))
 
         if 'rtl' in self.remarkable_settings and self.remarkable_settings['rtl']:
             self.builder.get_object("menuitem_rtl").set_active(True)
@@ -644,9 +753,9 @@ class RemarkableWindow(Window):
         # Try to load the previously chosen font, may fail as font may not exist, ect.
         try:
             self.font = self.remarkable_settings['font']
-            self.text_view.override_font(Pango.FontDescription(self.font))
-        except:
-            pass # Loading font failed --> leave at default font
+        except (KeyError, TypeError):
+            self.font = "Sans 10"
+        self._apply_editor_font_to_all()
             
         # Try to load the previously chosen style. May fail if so, ignore
         try:
@@ -998,6 +1107,54 @@ class RemarkableWindow(Window):
     def on_toolbutton_redo_clicked(self, widget):
         self.redo(self)
 
+    @staticmethod
+    def _clamp_editor_zoom(value):
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            value = 1.0
+        return max(EDITOR_ZOOM_MIN, min(EDITOR_ZOOM_MAX, value))
+
+    def _editor_font_description(self):
+        description = Pango.FontDescription(self.font or "Sans 10")
+        size = description.get_size()
+        if size <= 0:
+            size = 10 * Pango.SCALE
+        scaled = max(1, round(size * self.editor_zoom))
+        if description.get_size_is_absolute():
+            description.set_absolute_size(scaled)
+        else:
+            description.set_size(scaled)
+        return description
+
+    def _apply_editor_font(self, document):
+        description = self._editor_font_description()
+        document.editor_font_description = description.copy()
+        document.text_view.override_font(description)
+
+    def _apply_editor_font_to_all(self):
+        for document in self.documents:
+            self._apply_editor_font(document)
+        if hasattr(self, "toolbutton_editor_zoom_out"):
+            self.toolbutton_editor_zoom_out.set_sensitive(
+                self.editor_zoom > EDITOR_ZOOM_MIN + 0.001)
+            self.toolbutton_editor_zoom_in.set_sensitive(
+                self.editor_zoom < EDITOR_ZOOM_MAX - 0.001)
+
+    def set_editor_zoom(self, value, persist=True):
+        self.editor_zoom = self._clamp_editor_zoom(value)
+        self._apply_editor_font_to_all()
+        if persist:
+            self.remarkable_settings['editor-zoom'] = self.editor_zoom
+            self.write_settings()
+        return self.editor_zoom
+
+    def on_toolbutton_editor_zoom_out_clicked(self, widget):
+        self.set_editor_zoom(self.editor_zoom - EDITOR_ZOOM_STEP)
+
+    def on_toolbutton_editor_zoom_in_clicked(self, widget):
+        self.set_editor_zoom(self.editor_zoom + EDITOR_ZOOM_STEP)
+
     def zoom_in(self):
         self.live_preview.set_zoom_level((1+self.zoom_steps)*self.live_preview.get_zoom_level())
         self.remarkable_settings['zoom-level'] = self.live_preview.get_zoom_level()
@@ -1252,10 +1409,10 @@ class RemarkableWindow(Window):
     def font_dialog_ok(self, widget):
         self.font = self.font_chooser.get_font_name()
         self.remarkable_settings['font'] = self.font # Save prefs
-        self.write_settings()    
-        self.text_view.override_font(Pango.FontDescription(self.font))
+        self.write_settings()
+        self._apply_editor_font_to_all()
 
-        # Now adjust the size using TextTag
+        # Preserve the current editor zoom relative to the newly selected font.
         self.font_dialog_destroyed(self)
 
     def on_menuitem_statusbar_activate(self, widget):

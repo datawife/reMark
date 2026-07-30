@@ -21,8 +21,9 @@ for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"):
 
 import gi  # noqa: E402
 gi.require_version("Gtk", "3.0")
-from gi.repository import GLib, Gtk  # noqa: E402
+from gi.repository import GLib, Gtk, Pango  # noqa: E402
 from remarkable.RemarkableWindow import RemarkableWindow  # noqa: E402
+from remarkable.storage import SettingsStore  # noqa: E402
 
 
 def spin_until(predicate, timeout=8):
@@ -62,7 +63,8 @@ def main():
                       "edit-redo-symbolic", "format-text-bold-symbolic",
                       "format-text-italic-symbolic", "format-text-strikethrough-symbolic",
                       "insert-image-symbolic", "insert-link-symbolic",
-                      "appointment-new-symbolic", "zoom-in-symbolic", "zoom-out-symbolic"):
+                      "appointment-new-symbolic", "format-text-smaller-symbolic",
+                      "format-text-larger-symbolic", "zoom-in-symbolic", "zoom-out-symbolic"):
         assert icon_theme.has_icon(icon_name), "missing theme icon: " + icon_name
     window.check_settings()
     first = window.active_document
@@ -79,6 +81,34 @@ def main():
 
     second = window.new_document()
     second.text_buffer.set_text("# Second tab")
+    initial_preview_zoom = second.live_preview.get_zoom_level()
+    window.set_editor_zoom(1.5)
+    first_size = first.editor_font_description.get_size()
+    assert first_size == second.editor_font_description.get_size()
+    assert second.live_preview.get_zoom_level() == initial_preview_zoom
+    window.zoom_in()
+    assert second.live_preview.get_zoom_level() != initial_preview_zoom
+    assert first.editor_font_description.get_size() == first_size
+    third = window.new_document()
+    assert third.editor_font_description.get_size() == first_size
+    assert window.set_editor_zoom(0.1) == 0.5
+    assert window.set_editor_zoom(9.0) == 3.0
+    window.font = "Serif Bold Italic 12"
+    window.set_editor_zoom(1.5)
+    description = first.editor_font_description
+    assert description.get_family() == "Serif"
+    assert description.get_weight() >= Pango.Weight.BOLD
+    assert description.get_style() == Pango.Style.ITALIC
+    assert description.get_size() == 18 * Pango.SCALE
+    reloaded = SettingsStore(config_home=os.environ["XDG_CONFIG_HOME"],
+                             legacy_path=root / "missing")
+    assert reloaded.load()["editor-zoom"] == 1.5
+    assert window.toolbutton_editor_zoom_out.get_tooltip_text() == "Decrease editor text size"
+    assert window.toolbutton_editor_zoom_in.get_tooltip_text() == "Increase editor text size"
+    assert window.toolbutton_editor_zoom_out.get_accessible().get_name() == "Decrease editor text size"
+    assert window.toolbutton_editor_zoom_in.get_accessible().get_name() == "Increase editor text size"
+    assert window.builder.get_object("toolbutton_zoom_out").get_tooltip_text() == "Decrease preview zoom"
+    assert window.builder.get_object("toolbutton_zoom_in").get_tooltip_text() == "Increase preview zoom"
     window.notebook.set_current_page(window.notebook.page_num(first.paned))
     assert spin_until(lambda: window.active_document is first), (window.notebook.get_current_page(), window.notebook.page_num(first.paned), window.notebook.get_n_pages())
     first.pending_source_line = 75
@@ -108,7 +138,7 @@ def main():
     window._preview_message = capture_message
     evaluate(first.live_preview,
              "window.webkit.messageHandlers.sourceLine.postMessage("
-             "JSON.stringify({line:5,generation:" + str(first.render_generation) + "}));'posted';")
+             "JSON.stringify({line:5,generation:" + str(first.render_generation) + ",previewScrollY:window.scrollY}));'posted';")
     assert spin_until(lambda: message_received["value"]), "script message was not received"
     assert spin_until(lambda: bool(first.text_buffer.get_selection_bounds())), message_received
     selection = first.text_buffer.get_selection_bounds()

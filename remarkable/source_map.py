@@ -181,7 +181,7 @@ PREVIEW_SCRIPT = r"""
     var documentY = clientY + window.scrollY;
     var anchor = anchorForElement(node) || nearestAnchor(documentY);
     return {line: clickedSourceLine(anchor, documentY), generation: generation,
-            documentY: documentY,
+            documentY: documentY, previewScrollY: window.scrollY,
             tag: anchor && anchor.element.tagName.toLowerCase()};
   };
   document.addEventListener('click', function (event) {

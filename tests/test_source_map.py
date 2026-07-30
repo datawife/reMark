@@ -103,6 +103,7 @@ class MarkdownSourceMapTests(unittest.TestCase):
         self.assertIn("document.elementFromPoint(clientX, clientY)", PREVIEW_SCRIPT)
         self.assertIn("data-remarkable-generation", PREVIEW_SCRIPT)
         self.assertIn("messageHandlers.sourceLine.postMessage", PREVIEW_SCRIPT)
+        self.assertIn("previewScrollY: window.scrollY", PREVIEW_SCRIPT)
         self.assertNotIn("sourceLineCount", PREVIEW_SCRIPT)
 
 

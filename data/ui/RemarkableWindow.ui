@@ -28,6 +28,16 @@
     <property name="icon_name">format-text-italic-symbolic</property>
     <property name="icon_size">3</property>
   </object>
+  <object class="GtkImage" id="image_editor_zoom_out">
+    <property name="visible">True</property>
+    <property name="icon_name">format-text-smaller-symbolic</property>
+    <property name="icon_size">3</property>
+  </object>
+  <object class="GtkImage" id="image_editor_zoom_in">
+    <property name="visible">True</property>
+    <property name="icon_name">format-text-larger-symbolic</property>
+    <property name="icon_size">3</property>
+  </object>
   <object class="GtkImage" id="image_link">
     <property name="visible">True</property>
     <property name="icon_name">insert-link-symbolic</property>
@@ -1164,6 +1174,44 @@
                     <property name="homogeneous">True</property>
                   </packing>
                 </child>
+                <child>
+                  <object class="GtkSeparatorToolItem" id="toolbutton_separator_editor_zoom">
+                    <property name="visible">True</property>
+                    <property name="can_focus">False</property>
+                  </object>
+                  <packing>
+                    <property name="expand">False</property>
+                    <property name="homogeneous">True</property>
+                  </packing>
+                </child>
+                <child>
+                  <object class="GtkToolButton" id="toolbutton_editor_zoom_out">
+                    <property name="visible">True</property>
+                    <property name="can_focus">False</property>
+                    <property name="tooltip_text" translatable="yes">Decrease editor text size</property>
+                    <property name="label" translatable="yes">Decrease editor text size</property>
+                    <property name="use_underline">False</property>
+                    <property name="icon_widget">image_editor_zoom_out</property>
+                  </object>
+                  <packing>
+                    <property name="expand">False</property>
+                    <property name="homogeneous">True</property>
+                  </packing>
+                </child>
+                <child>
+                  <object class="GtkToolButton" id="toolbutton_editor_zoom_in">
+                    <property name="visible">True</property>
+                    <property name="can_focus">False</property>
+                    <property name="tooltip_text" translatable="yes">Increase editor text size</property>
+                    <property name="label" translatable="yes">Increase editor text size</property>
+                    <property name="use_underline">False</property>
+                    <property name="icon_widget">image_editor_zoom_in</property>
+                  </object>
+                  <packing>
+                    <property name="expand">False</property>
+                    <property name="homogeneous">True</property>
+                  </packing>
+                </child>
               </object>
               <packing>
                 <property name="expand">True</property>
@@ -1179,8 +1227,8 @@
                   <object class="GtkToolButton" id="toolbutton_zoom_out">
                     <property name="visible">True</property>
                     <property name="can_focus">False</property>
-                    <property name="tooltip_text" translatable="yes">Zoom Out</property>
-                    <property name="label" translatable="yes">Zoom Out</property>
+                    <property name="tooltip_text" translatable="yes">Decrease preview zoom</property>
+                    <property name="label" translatable="yes">Decrease preview zoom</property>
                     <property name="use_underline">True</property>
                     <property name="icon_widget">image_zoom_out</property>
                   </object>
@@ -1193,8 +1241,8 @@
                   <object class="GtkToolButton" id="toolbutton_zoom_in">
                     <property name="visible">True</property>
                     <property name="can_focus">False</property>
-                    <property name="tooltip_text" translatable="yes">Zoom In</property>
-                    <property name="label" translatable="yes">Zoom In</property>
+                    <property name="tooltip_text" translatable="yes">Increase preview zoom</property>
+                    <property name="label" translatable="yes">Increase preview zoom</property>
                     <property name="use_underline">True</property>
                     <property name="icon_widget">image_zoom_in</property>
                     <accelerator key="equal" signal="clicked" modifiers="GDK_CONTROL_MASK"/>

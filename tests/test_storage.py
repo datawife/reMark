@@ -22,6 +22,7 @@ class SettingsStoreTests(unittest.TestCase):
         store = self.store()
         data = store.load()
         self.assertTrue(data["live-preview"])
+        self.assertEqual(data["editor-zoom"], 1.0)
         saved = json.loads(store.path.read_text(encoding="utf-8"))
         self.assertEqual(saved["style"], DEFAULT_SETTINGS["style"])
 
