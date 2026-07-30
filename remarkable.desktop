@@ -1,8 +1,11 @@
 [Desktop Entry]
 Name=Remarkable
 Comment=A free, fully featured markdown editor for Linux.
-Categories=GNOME;Utility;
-Exec=/usr/bin/remarkable %f
+Categories=GTK;Utility;TextEditor;
+Exec=/usr/bin/remarkable %F
 Icon=remarkable
 Terminal=false
 Type=Application
+MimeType=text/markdown;text/x-markdown;
+StartupNotify=true
+StartupWMClass=Remarkable

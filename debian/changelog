@@ -1,3 +1,11 @@
+remarkable (1.96) noble; urgency=medium
+
+  * Add a single-instance Gtk.Application and tabbed document interface.
+  * Add XDG JSON settings, safe legacy migration, and persistent recent files.
+  * Update native Debian packaging for Ubuntu Noble and Linux Mint 22.3.
+
+ -- Remarkable Mint maintainers <maintainers@remarkable.invalid>  Wed, 30 Jul 2025 13:00:00 +0000
+
 remarkable (1.95) noble; urgency=medium
 
   * Updated dependencies for 2024. Tested on Ubuntu 24.04 LTS. Rewrote/fixed
