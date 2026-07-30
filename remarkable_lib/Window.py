@@ -113,9 +113,7 @@ class Window(Gtk.Window):
         self.destroy()
 
     def on_destroy(self, widget, data=None):
-        """Called when the RemarkableWindow is closed."""
-        # Clean up code for saving application state should be added here.
-        Gtk.main_quit()
+        """Gtk.Application owns the main-loop and last-window lifecycle."""
 
     def on_preferences_changed(self, settings, key, data=None):
         logger.debug('preference changed: %s = %s' % (key, str(settings.get_value(key))))

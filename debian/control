@@ -1,10 +1,11 @@
 Package: remarkable
-Version: 1.95
+Version: 1.97
 Architecture: all
-Maintainer: Jamie McGowan <jamiemcgowan.dev@gmail.com>
-Depends: python3-all, python3-bs4, python3-gi, python3-gtkspellcheck, python3-markdown, python3-setuptools, gir1.2-glib-2.0, gir1.2-gtk-3.0, gir1.2-gtksource-3.0, gir1.2-webkit2-4.1, wkhtmltopdf
+Maintainer: Remarkable Mint maintainers <maintainers@remarkable.invalid>
+Depends: python3, python3-bs4, python3-gi, python3-lxml, python3-markdown, python3-pdfkit, gir1.2-gtk-3.0, gir1.2-gtksource-3.0, gir1.2-webkit2-4.1, wkhtmltopdf
+Recommends: python3-gtkspellcheck
 Section: python
-Priority: extra
+Priority: optional
 Description: A free fully featured markdown editor.
  Remarkable is a free fully featured markdown editor. It has a syntax
  like Github flavoured markdown. With it you can write markdown and view

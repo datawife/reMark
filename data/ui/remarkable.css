@@ -1,0 +1,15 @@
+/* Keep all theme styling intact except for a subtle accent around tabs. */
+.remarkable-notebook > header > tabs > tab {
+  border-color: alpha(#C7ED72, 0.38);
+  box-shadow: 0 0 4px alpha(#C7ED72, 0.20);
+}
+
+.remarkable-notebook > header > tabs > tab:hover {
+  border-color: alpha(#C7ED72, 0.58);
+  box-shadow: 0 0 5px alpha(#C7ED72, 0.28);
+}
+
+.remarkable-notebook > header > tabs > tab:checked {
+  border-color: alpha(#C7ED72, 0.72);
+  box-shadow: 0 0 6px alpha(#C7ED72, 0.36);
+}

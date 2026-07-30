@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Mapping regression</title>
+  <!-- A deliberately long, nonvisual head. -->
+  <style>
+    body { margin: 0; font-family: sans-serif; }
+    .card { min-height: 480px; padding: 32px; }
+    #first { background: #fee; }
+    #second { background: #efe; }
+    #third { background: #eef; }
+    .hidden { display: none; }
+    /* Nonvisual source lines which previously accumulated mapping error. */
+    :root { --spacing-01: 1px; }
+    :root { --spacing-02: 2px; }
+    :root { --spacing-03: 3px; }
+    :root { --spacing-04: 4px; }
+    :root { --spacing-05: 5px; }
+    :root { --spacing-06: 6px; }
+    :root { --spacing-07: 7px; }
+    :root { --spacing-08: 8px; }
+    :root { --spacing-09: 9px; }
+    :root { --spacing-10: 10px; }
+    :root { --spacing-11: 11px; }
+    :root { --spacing-12: 12px; }
+    :root { --spacing-13: 13px; }
+    :root { --spacing-14: 14px; }
+    :root { --spacing-15: 15px; }
+    :root { --spacing-16: 16px; }
+    :root { --spacing-17: 17px; }
+    :root { --spacing-18: 18px; }
+    :root { --spacing-19: 19px; }
+    :root { --spacing-20: 20px; }
+    :root { --spacing-21: 21px; }
+    :root { --spacing-22: 22px; }
+    :root { --spacing-23: 23px; }
+    :root { --spacing-24: 24px; }
+    :root { --spacing-25: 25px; }
+    :root { --spacing-26: 26px; }
+    :root { --spacing-27: 27px; }
+    :root { --spacing-28: 28px; }
+    :root { --spacing-29: 29px; }
+    :root { --spacing-30: 30px; }
+    :root { --spacing-31: 31px; }
+    :root { --spacing-32: 32px; }
+    :root { --spacing-33: 33px; }
+    :root { --spacing-34: 34px; }
+    :root { --spacing-35: 35px; }
+    :root { --spacing-36: 36px; }
+    :root { --spacing-37: 37px; }
+    :root { --spacing-38: 38px; }
+    :root { --spacing-39: 39px; }
+    :root { --spacing-40: 40px; }
+  </style>
+  <script>
+    const fakeMarkup = "<section>This must never become an anchor</section>";
+    function layout() { document.documentElement.dataset.ready = "yes"; }
+    window.addEventListener("DOMContentLoaded", layout);
+  </script>
+  <link rel="stylesheet" href="missing-but-preserved.css">
+</head>
+<body>
+  <!-- body comments are not anchors -->
+  <main id="cards">
+    <section class="card" id="first">
+      <h1>First section</h1>
+      <p>First paragraph with <a href="https://example.com/one">a link</a>.</p>
+      <div class="hidden">Invisible content</div>
+    </section>
+    <section class="card" id="second" data-source-line="71">
+      <h2>Second section</h2>
+      <p>Second paragraph.</p>
+      <pre>alpha
+beta
+gamma
+delta</pre>
+    </section>
+    <section class="card" id="third">
+      <h2>Third section</h2>
+      <img src="missing-image.png" alt="mapped image">
+      <p>Third paragraph.</p>
+    </section>
+  </main>
+  <template><section id="template-card">Template content</section></template>
+  <script>console.log("body script remains intact");</script>
+</body>
+</html>
