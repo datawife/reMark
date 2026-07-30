@@ -27,19 +27,19 @@ gi.require_version('GtkSource', '3.0')
 gi.require_version('WebKit2', '4.1')
 
 from bs4 import BeautifulSoup
-from gi.repository import Gdk, Gtk, GtkSource, Pango, WebKit2
+from gi.repository import Gdk, GLib, Gtk, GtkSource, Pango, WebKit2
 from locale import gettext as _
 from urllib.request import urlopen
 import markdown
 import os
 import pdfkit
-import re, subprocess, datetime, os, webbrowser, _thread, sys, locale
+import re, subprocess, datetime, webbrowser, _thread, sys, locale
 import tempfile
 import traceback
-import styles
+from remarkable import styles
 import unicodedata
 import warnings
-from findBar import FindBar
+from remarkable.findBar import FindBar
 
 # Check if gtkspellcheck is installed
 try:
@@ -66,8 +66,68 @@ from remarkable.markdown.extensions.AutoLink import AutoLink
 from remarkable.markdown.extensions.MathJax import MathJax
 
 from remarkable.AboutRemarkableDialog import AboutRemarkableDialog
+from remarkable.storage import SettingsStore, normalize_path
 
-app_version = 1.95 # Remarkable app version
+app_version = 1.96 # Remarkable Mint/Noble fork version
+
+
+class DocumentTab:
+    """All widgets and mutable state belonging to one document."""
+
+    def __init__(self, owner, path=None, text=""):
+        self.owner = owner
+        self.name = path or "Untitled"
+        self.editor_position = 0
+        self.preview_timeout = None
+        self.text_buffer = GtkSource.Buffer()
+        self.language_manager = GtkSource.LanguageManager()
+        language = self.language_manager.get_language("markdown")
+        self.text_buffer.set_language(language)
+        self.text_buffer.set_highlight_matching_brackets(True)
+        self.text_view = GtkSource.View.new_with_buffer(self.text_buffer)
+        self.text_view.set_show_line_numbers(True)
+        self.text_view.set_auto_indent(True)
+        self.text_view.set_wrap_mode(Gtk.WrapMode.WORD)
+        self.text_view.connect("key-press-event", owner.cursor_ctrl_arrow_rtl_fix)
+        self.live_preview = WebKit2.WebView()
+        self.scrolledwindow_text_view = Gtk.ScrolledWindow()
+        self.scrolledwindow_text_view.add(self.text_view)
+        self.scrolledwindow_live_preview = Gtk.ScrolledWindow()
+        self.scrolledwindow_live_preview.add(self.live_preview)
+        self.paned = Gtk.Paned.new(Gtk.Orientation.HORIZONTAL)
+        self.paned.set_position(512)
+        self.paned.pack1(self.scrolledwindow_text_view, True, False)
+        self.paned.pack2(self.scrolledwindow_live_preview, True, False)
+        self.undo_manager = self.text_buffer.get_undo_manager()
+        self.label = Gtk.Label()
+        self.tab_widget = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        self.tab_widget.pack_start(self.label, True, True, 0)
+        close = Gtk.Button.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU)
+        close.set_relief(Gtk.ReliefStyle.NONE)
+        close.set_focus_on_click(False)
+        close.set_tooltip_text("Close tab")
+        close.connect("clicked", lambda _button: owner.close_document(self))
+        self.tab_widget.pack_start(close, False, False, 0)
+        self.tab_widget.show_all()
+        self.text_buffer.begin_not_undoable_action()
+        self.text_buffer.set_text(text)
+        self.text_buffer.end_not_undoable_action()
+        self.text_buffer.set_modified(False)
+        self.update_label()
+
+    @property
+    def display_name(self):
+        return os.path.basename(self.name) if self.name != "Untitled" else "Untitled"
+
+    def update_label(self):
+        marker = "● " if self.text_buffer.get_modified() else ""
+        self.label.set_text(marker + self.display_name)
+        self.label.set_tooltip_text(self.name)
+
+    def is_reusable(self):
+        return (self.name == "Untitled" and not self.text_buffer.get_modified()
+                and self.text_buffer.get_char_count() == 0)
+
 
 class RemarkableWindow(Window):
     __gtype_name__ = "RemarkableWindow"
@@ -83,11 +143,11 @@ class RemarkableWindow(Window):
         self.is_fullscreen = False
         self.zoom_steps = 0.1
         self.editor_position = 0
-        self.homeDir = os.environ['HOME']
-        self.path = os.path.join(self.homeDir, ".remarkable/")
-        self.settings_path = os.path.join(self.path, "remarkable.settings")
+        self.settings_store = SettingsStore()
+        self.path = str(self.settings_store.path.parent)
+        self.settings_path = str(self.settings_store.path)
         self.media_path = remarkableconfig.get_data_path() + os.path.sep + "media" + os.path.sep
-        self.name = "Untitled" # Title of the current file, set to 'Untitled' as default
+        self.name = "Untitled"
 
         self.default_html_start = '<!doctype HTML><html><head><meta charset="utf-8"><title>Made with Remarkable!</title><link rel="stylesheet" href="' + self.media_path + 'highlightjs.default.min.css">'
         self.default_html_start += "<style type='text/css'>" + styles.get() + "</style>"
@@ -112,38 +172,17 @@ class RemarkableWindow(Window):
 
         self.window = self.builder.get_object("remarkable_window")
         self.window.connect("delete-event", self.window_delete_event)
-        self.window.connect("destroy", self.quit_requested)
-
-        self.text_buffer = GtkSource.Buffer()
-        self.text_view = GtkSource.View.new_with_buffer(self.text_buffer)
-        self.text_view.set_show_line_numbers(True)
-        self.text_view.set_auto_indent(True)
-        
-        # Force the SourceView to use a SourceBuffer and not a TextBuffer
-        self.lang_manager = GtkSource.LanguageManager()
-        self.text_buffer.set_language(self.lang_manager.get_language('markdown'))
-        self.text_buffer.set_highlight_matching_brackets(True)
-        
-        self.undo_manager = self.text_buffer.get_undo_manager()
-        self.undo_manager.connect("can-undo-changed", self.can_undo_changed)
-        self.undo_manager.connect("can-redo-changed", self.can_redo_changed)
-
-        self.text_buffer.connect("changed", self.on_text_view_changed)
-        self.text_view.set_buffer(self.text_buffer)
-        self.text_view.set_wrap_mode(Gtk.WrapMode.WORD)
-        self.text_view.connect('key-press-event', self.cursor_ctrl_arrow_rtl_fix)
-
-        self.live_preview = WebKit2.WebView()
-
-        self.scrolledwindow_text_view = Gtk.ScrolledWindow()
-        self.scrolledwindow_text_view.add(self.text_view)
-        self.scrolledwindow_live_preview = Gtk.ScrolledWindow()
-        self.scrolledwindow_live_preview.add(self.live_preview)
-
-        self.paned = self.builder.get_object("paned")
-        self.paned.set_position(self.window.get_size()[0]/2)
-        self.paned.pack1(self.scrolledwindow_text_view)
-        self.paned.pack2(self.scrolledwindow_live_preview)
+        self.window.connect("key-press-event", self.on_window_key_press)
+        self.documents = []
+        old_paned = self.builder.get_object("paned")
+        container = old_paned.get_parent()
+        container.remove(old_paned)
+        self.notebook = Gtk.Notebook()
+        self.notebook.set_scrollable(True)
+        self.notebook.set_show_border(False)
+        self.notebook.connect("switch-page", self.on_switch_page)
+        container.pack_start(self.notebook, True, True, 0)
+        container.reorder_child(self.notebook, 2)
 
         self.toolbar = self.builder.get_object("toolbar")
         self.toolbutton_undo = self.builder.get_object("toolbutton_undo")
@@ -155,11 +194,6 @@ class RemarkableWindow(Window):
         self.context_id = self.statusbar.get_context_id("main status bar")
 
         self.clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
-        self.update_status_bar(self)
-        self.update_live_preview(self)
-
-        text = ""
-
         self.wrap_box = self.builder.get_object("wrap_box")
         self.find_entry = self.builder.get_object("find_entry")
         self.replace_entry = self.builder.get_object("replace_entry")
@@ -169,40 +203,231 @@ class RemarkableWindow(Window):
         findbar = self.builder.get_object('findbar')
         self.findbar = FindBar(findbar, self.wrap_box, self.find_entry, self.replace_entry,
                                match_case, whole_word, regex)
-        self.findbar.set_text_view(self.text_view)
+        self.temp_file_list = []
+        self._quitting = False
+        self._build_recent_menu()
+        self.new_document()
 
-        # Check if filename has been specified in terminal command
-        if len(sys.argv) > 1:
-            self.name = sys.argv[1]
-            title = self.name.split("/")[-1]
-            self.window.set_title("Remarkable: " + title)
-            try:
-                with open(sys.argv[1], 'r') as temp:
-                    text = temp.read()
-                    self.text_buffer.set_text(text)
-                    self.text_buffer.set_modified(False)
-            except:
-                print(self.name + " does not exist, creating it")
+    def _bind_document(self, document):
+        """Expose the active document through legacy action attributes."""
+        self.active_document = document
+        for name in ("name", "editor_position", "text_buffer", "text_view",
+                     "live_preview", "scrolledwindow_text_view",
+                     "scrolledwindow_live_preview", "paned", "undo_manager",
+                     "tv_scrolled", "lp_scrolled_fix"):
+            setattr(self, name, getattr(document, name))
+        self.findbar.set_text_view(document.text_view)
+        self.window.set_title("Remarkable: " + document.display_name)
+        self.can_undo_changed(None)
+        self.can_redo_changed(None)
 
-        self.update_status_bar(self)
-        self.update_live_preview(self)
-
-        # Check if an updated version of application exists [removed this functionality]
-        # _thread.start_new_thread(self.check_for_updates, ())
-
-        self.text_view.grab_focus()
-        
+    def new_document(self):
+        document = DocumentTab(self)
+        if self.remarkable_settings:
+            document.text_view.set_show_line_numbers(
+                self.remarkable_settings.get("line-numbers", True))
+            document.text_view.set_wrap_mode(
+                Gtk.WrapMode.WORD if self.remarkable_settings.get("word-wrap", True)
+                else Gtk.WrapMode.NONE)
+            document.live_preview.set_zoom_level(
+                self.remarkable_settings.get("zoom-level", 1))
+            if self.remarkable_settings.get("vertical", False):
+                document.paned.set_orientation(Gtk.Orientation.VERTICAL)
+            if not self.remarkable_settings.get("live-preview", True):
+                document.paned.remove(document.scrolledwindow_live_preview)
+                document.live_preview.set_visible(False)
+            font = self.remarkable_settings.get("font")
+            if font:
+                document.text_view.override_font(Pango.FontDescription(font))
         if spellcheck_enabled:
             try:
-                self.spellchecker = SpellChecker(self.text_view, locale.getdefaultlocale()[0]) # Enabling spell checking
-            except:
-                pass # Spell checking not enabled
+                document.spellchecker = SpellChecker(
+                    document.text_view, locale.getlocale()[0])
+            except Exception as error:
+                logger.warning("Spell checking could not be enabled: %s", error)
+        document.text_buffer.connect("changed", lambda _buffer: self._document_changed(document))
+        document.undo_manager.connect("can-undo-changed", lambda _manager: self._history_changed(document))
+        document.undo_manager.connect("can-redo-changed", lambda _manager: self._history_changed(document))
+        document.tv_scrolled = document.scrolledwindow_text_view.get_vadjustment().connect(
+            "value-changed", lambda adjustment: self._document_scrolled(document, adjustment))
+        document.lp_scrolled_fix = document.scrolledwindow_live_preview.get_vadjustment().connect(
+            "value-changed", self.scrollPreviewToFix)
+        document.scrolledwindow_live_preview.get_vadjustment().set_lower(1)
+        self.documents.append(document)
+        page = self.notebook.append_page(document.paned, document.tab_widget)
+        self.notebook.set_tab_reorderable(document.paned, True)
+        self.notebook.set_current_page(page)
+        self._bind_document(document)
+        document.paned.show_all()
+        document.text_view.grab_focus()
+        self._schedule_preview(document)
+        return document
 
-        self.tv_scrolled = self.scrolledwindow_text_view.get_vadjustment().connect("value-changed", self.scrollPreviewTo)
-        self.lp_scrolled_fix = self.scrolledwindow_live_preview.get_vadjustment().connect("value-changed", self.scrollPreviewToFix)
-        self.scrolledwindow_live_preview.get_vadjustment().set_lower(1)
+    def _history_changed(self, document):
+        if getattr(self, "active_document", None) is document:
+            self.can_undo_changed(None)
+            self.can_redo_changed(None)
 
-        self.temp_file_list = []
+    def _document_changed(self, document):
+        document.update_label()
+        if getattr(self, "active_document", None) is not document:
+            return
+        self.window.set_title(("*" if document.text_buffer.get_modified() else "")
+                              + "Remarkable: " + document.display_name)
+        if self.statusbar.get_visible():
+            self.update_status_bar(self)
+        self._schedule_preview(document)
+
+    def _schedule_preview(self, document):
+        if document.preview_timeout is not None:
+            GLib.source_remove(document.preview_timeout)
+        document.preview_timeout = GLib.timeout_add(250, self._render_document, document)
+
+    def _render_document(self, document):
+        document.preview_timeout = None
+        if (getattr(self, "active_document", None) is document
+                and document.live_preview.get_visible()):
+            self.update_live_preview(self)
+        return GLib.SOURCE_REMOVE
+
+    def _document_scrolled(self, document, adjustment):
+        if getattr(self, "active_document", None) is document:
+            self.scrollPreviewTo(adjustment)
+
+    def on_switch_page(self, notebook, page, page_num):
+        document = next((item for item in self.documents if item.paned is page), None)
+        if document is None:
+            return
+        if hasattr(self, "active_document"):
+            self.active_document.editor_position = self.editor_position
+        self._bind_document(document)
+        self.update_status_bar(self)
+        self._schedule_preview(document)
+        document.text_view.grab_focus()
+
+    def on_window_key_press(self, widget, event):
+        control = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
+        shift = bool(event.state & Gdk.ModifierType.SHIFT_MASK)
+        if control and event.keyval in (Gdk.KEY_w, Gdk.KEY_W):
+            self.close_document(self.active_document)
+            return True
+        if control and event.keyval in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab):
+            count = self.notebook.get_n_pages()
+            if count:
+                step = -1 if shift or event.keyval == Gdk.KEY_ISO_Left_Tab else 1
+                self.notebook.set_current_page((self.notebook.get_current_page() + step) % count)
+            return True
+        return False
+
+    def close_document(self, document):
+        if document.text_buffer.get_modified() and not self._confirm_close(document):
+            return False
+        if document.preview_timeout is not None:
+            GLib.source_remove(document.preview_timeout)
+        page = self.notebook.page_num(document.paned)
+        if page >= 0:
+            self.notebook.remove_page(page)
+        self.documents.remove(document)
+        if not self.documents and not self._quitting:
+            self.new_document()
+        return True
+
+    def _confirm_close(self, document):
+        self.notebook.set_current_page(self.notebook.page_num(document.paned))
+        dialog = Gtk.MessageDialog(
+            transient_for=self.window, modal=True, message_type=Gtk.MessageType.QUESTION,
+            buttons=Gtk.ButtonsType.NONE,
+            text="Save changes to {}?".format(document.display_name))
+        dialog.format_secondary_text("Your changes will be lost if you discard them.")
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Discard", Gtk.ResponseType.NO)
+        dialog.add_button("Save", Gtk.ResponseType.YES)
+        dialog.set_default_response(Gtk.ResponseType.YES)
+        response = dialog.run()
+        dialog.destroy()
+        if response == Gtk.ResponseType.CANCEL or response == Gtk.ResponseType.DELETE_EVENT:
+            return False
+        if response == Gtk.ResponseType.YES:
+            return self.save(self)
+        return response == Gtk.ResponseType.NO
+
+    def _show_error(self, primary, secondary):
+        logger.error("%s: %s", primary, secondary)
+        dialog = Gtk.MessageDialog(transient_for=self.window, modal=True,
+                                   message_type=Gtk.MessageType.ERROR,
+                                   buttons=Gtk.ButtonsType.CLOSE, text=primary)
+        dialog.format_secondary_text(str(secondary))
+        dialog.run()
+        dialog.destroy()
+
+    def open_paths(self, paths):
+        for path in paths:
+            self.open_path(path)
+
+    def open_path(self, path, from_recent=False):
+        path = normalize_path(path)
+        for document in self.documents:
+            if document.name != "Untitled" and normalize_path(document.name) == path:
+                self.notebook.set_current_page(self.notebook.page_num(document.paned))
+                self.window.present()
+                return document
+        try:
+            with open(path, "r", encoding="utf-8") as stream:
+                text = stream.read()
+        except (OSError, UnicodeError) as error:
+            self._show_error("Unable to open file", "{}\n{}".format(path, error))
+            if from_recent:
+                self.settings_store.remove_recent(path)
+                self.remarkable_settings = self.settings_store.data
+                self.refresh_recent_menu()
+            return None
+
+        document = self.active_document if self.active_document.is_reusable() else self.new_document()
+        self.notebook.set_current_page(self.notebook.page_num(document.paned))
+        self._bind_document(document)
+        document.text_buffer.begin_not_undoable_action()
+        document.text_buffer.set_text(text)
+        document.text_buffer.end_not_undoable_action()
+        document.name = path
+        document.text_buffer.set_modified(False)
+        document.update_label()
+        self.window.set_title("Remarkable: " + document.display_name)
+        self.settings_store.add_recent(path)
+        self.remarkable_settings = self.settings_store.data
+        self.refresh_recent_menu()
+        self._schedule_preview(document)
+        return document
+
+    def _build_recent_menu(self):
+        self.recent_item = Gtk.MenuItem(label="Recent Files")
+        self.recent_menu = Gtk.Menu()
+        self.recent_item.set_submenu(self.recent_menu)
+        file_menu = self.builder.get_object("menu1")
+        children = file_menu.get_children()
+        position = children.index(self.builder.get_object("menuitem_open")) + 1
+        file_menu.insert(self.recent_item, position)
+        self.recent_item.show_all()
+
+    def refresh_recent_menu(self):
+        for child in self.recent_menu.get_children():
+            self.recent_menu.remove(child)
+        for path in self.settings_store.recent_files:
+            item = Gtk.MenuItem(label=os.path.basename(path))
+            item.set_tooltip_text(path)
+            item.connect("activate", lambda _item, selected=path: self.open_path(selected, True))
+            self.recent_menu.append(item)
+        if self.settings_store.recent_files:
+            self.recent_menu.append(Gtk.SeparatorMenuItem())
+        clear = Gtk.MenuItem(label="Clear Recent Files")
+        clear.set_sensitive(bool(self.settings_store.recent_files))
+        clear.connect("activate", self.on_clear_recent_files)
+        self.recent_menu.append(clear)
+        self.recent_menu.show_all()
+
+    def on_clear_recent_files(self, widget):
+        self.settings_store.clear_recent()
+        self.remarkable_settings = self.settings_store.data
+        self.refresh_recent_menu()
 
     def on_find_next_button_clicked(self, widget):
         self.findbar.on_find_next_button_clicked(widget)
@@ -240,37 +465,17 @@ class RemarkableWindow(Window):
             self.builder.get_object("toolbutton_undo").set_sensitive(False)
 
     def check_settings(self):
-        if not os.path.exists(self.path):
-            os.makedirs(self.path)
-        if not os.path.isfile(self.settings_path):
-            self.remarkable_settings = {}
-            self.remarkable_settings['css'] = '' 
-            self.remarkable_settings['font'] = "Sans 10"  
-            self.remarkable_settings['line-numbers'] = True
-            self.remarkable_settings['live-preview'] = True
-            self.remarkable_settings['nightmode'] = False       
-            self.remarkable_settings['statusbar'] = True
-            self.remarkable_settings['style'] = "github"
-            self.remarkable_settings['toolbar'] = True
-            self.remarkable_settings['vertical'] = False
-            self.remarkable_settings['word-wrap'] = True
-            self.remarkable_settings['zoom-level'] = 1
-            self.remarkable_settings['rtl'] = False
-            settings_file = open(self.settings_path, 'w')
-            settings_file.write(str(self.remarkable_settings))
-            settings_file.close()
-        else:
-            settings_file = open(self.settings_path)
-            self.remarkable_settings = eval(settings_file.read())
-            settings_file.close()
-            self.load_settings()
-
+        self.remarkable_settings = self.settings_store.load()
+        self.load_settings()
+        self.refresh_recent_menu()
         self.wrap_box.set_visible(False)
 
     def write_settings(self):
-        settings_file = open(self.settings_path, 'w')
-        settings_file.write(str(self.remarkable_settings))
-        settings_file.close()
+        self.settings_store.data = self.remarkable_settings
+        try:
+            self.settings_store.save()
+        except OSError as error:
+            logger.error("Unable to save settings to %s: %s", self.settings_path, error)
 
     def load_settings(self):
         self.custom_css = self.remarkable_settings['css'] # Load the custom css (don't auto enable)
@@ -402,11 +607,8 @@ class RemarkableWindow(Window):
     def on_toolbutton_new_clicked(self, widget):
         self.new(self)
 
-    """
-        Launches a new instance of Remarkable
-    """
     def new(self, widget):
-        subprocess.Popen(sys.argv[0])
+        self.new_document()
 
     def on_menuitem_open_activate(self, widget):
         self.open(self)
@@ -418,42 +620,17 @@ class RemarkableWindow(Window):
         Opens a file for editing / viewing
     """
     def open(self, widget):
-        start, end = self.text_buffer.get_bounds()
-        text = self.text_buffer.get_text(start, end, False)
-        
-        self.window.set_sensitive(False)
-        chooser = Gtk.FileChooserDialog(title="Open File", action=Gtk.FileChooserAction.OPEN, buttons=(
-            Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, Gtk.STOCK_OPEN, Gtk.ResponseType.OK))
+        chooser = Gtk.FileChooserDialog(
+            title="Open File", transient_for=self.window,
+            action=Gtk.FileChooserAction.OPEN,
+            buttons=(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL,
+                     Gtk.STOCK_OPEN, Gtk.ResponseType.OK))
+        chooser.set_select_multiple(True)
         self.set_file_chooser_path(chooser)
         response = chooser.run()
-
-        if response == Gtk.ResponseType.OK:
-            # The user has selected a file
-            selected_file = chooser.get_filename()
-            
-            if len(text) == 0 and not self.text_buffer.get_modified():
-                # Current file is empty. Load contents of selected file into this view
-                
-                self.text_buffer.begin_not_undoable_action()
-                file = open(selected_file, 'r')
-                text = file.read()
-                file.close()
-                self.name = chooser.get_filename()
-                self.text_buffer.set_text(text)
-                title = chooser.get_filename().split("/")[-1]
-                self.window.set_title("Remarkable: " + title)
-                self.text_buffer.set_modified(False)
-                self.text_buffer.end_not_undoable_action()
-            else:
-                # A file is already open. Load the selected file in a new Remarkable process
-                subprocess.Popen([sys.argv[0], selected_file])
-        
-        elif response == Gtk.ResponseType.CANCEL:
-            # The user has clicked cancel
-            pass
-
+        selected = chooser.get_filenames() if response == Gtk.ResponseType.OK else []
         chooser.destroy()
-        self.window.set_sensitive(True)
+        self.open_paths(selected)
 
     def check_for_save(self, widget):
         reply = False
@@ -480,17 +657,20 @@ class RemarkableWindow(Window):
         self.save(self)
 
     def save(self, widget):
-        if self.name != "Untitled":
-            file = open(self.name, 'w')
-            text = self.text_buffer.get_text(self.text_buffer.get_start_iter(), self.text_buffer.get_end_iter(), False)
-            file.write(text)
-            file.close()
-            title = self.name.split("/")[-1]
-            self.text_buffer.set_modified(False)
-            self.window.set_title("Remarkable: " + title)
-            return True
-        else:
+        if self.name == "Untitled":
             return self.save_as(self)
+        text = self.text_buffer.get_text(
+            self.text_buffer.get_start_iter(), self.text_buffer.get_end_iter(), False)
+        try:
+            with open(self.name, "w", encoding="utf-8") as stream:
+                stream.write(text)
+        except (OSError, UnicodeError) as error:
+            self._show_error("Unable to save file", error)
+            return False
+        self.text_buffer.set_modified(False)
+        self.active_document.update_label()
+        self.window.set_title("Remarkable: " + self.active_document.display_name)
+        return True
 
     def on_menuitem_save_as_activate(self, widget, crap = ""):
         self.save_as(self)
@@ -508,16 +688,26 @@ class RemarkableWindow(Window):
         saved = True
 
         if response == Gtk.ResponseType.OK:
-            file = open(chooser.get_filename(), 'w')
-            self.name = chooser.get_filename()
-            text = self.text_buffer.get_text(self.text_buffer.get_start_iter(), self.text_buffer.get_end_iter(), False)
-            file.write(text)
-            file.close()
-            self.text_buffer.set_modified(False)
-            title = self.name.split("/")[-1]
-            self.window.set_title("Remarkable: " + title)
+            target = normalize_path(chooser.get_filename())
+            text = self.text_buffer.get_text(
+                self.text_buffer.get_start_iter(), self.text_buffer.get_end_iter(), False)
+            try:
+                with open(target, "w", encoding="utf-8") as stream:
+                    stream.write(text)
+            except (OSError, UnicodeError) as error:
+                self._show_error("Unable to save file", error)
+                saved = False
+            else:
+                self.name = target
+                self.active_document.name = target
+                self.text_buffer.set_modified(False)
+                self.active_document.update_label()
+                self.window.set_title("Remarkable: " + self.active_document.display_name)
+                self.settings_store.add_recent(target)
+                self.remarkable_settings = self.settings_store.data
+                self.refresh_recent_menu()
         else:
-            saved = False # User cancelled saving after choosing to save. Need to cancel quit operation now
+            saved = False
         chooser.destroy()
         self.window.set_sensitive(True)
         return saved
@@ -676,27 +866,24 @@ class RemarkableWindow(Window):
 
 
     def on_menuitem_quit_activate(self, widget):
-        self.clean_up()
-        self.window_delete_event(self)
+        self.window.close()
 
     def window_delete_event(self, widget, callback=None):
-        start, end = self.text_buffer.get_bounds()
-        text = self.text_buffer.get_text(start, end, False)
+        self._quitting = True
+        for document in list(self.documents):
+            if document.text_buffer.get_modified() and not self._confirm_close(document):
+                self._quitting = False
+                return True
+        self.clean_up()
+        return False
 
-        safe_to_quit = True # Keep track if user cancelled save operation
-
-        if len(text) > 0:
-            if self.check_for_save(None):
-                safe_to_quit = self.save(self)
-        
-        if safe_to_quit:
-            self.quit_requested(None)
+    def quit_requested(self, widget=None, callback_data=None):
+        self.clean_up()
+        application = self.window.get_application()
+        if application is not None:
+            application.quit()
         else:
-            return True # Cancel the quit operation as user didn't saving the changes
-
-    def quit_requested(self, widget, callback_data=None):
-        self.clean_up() # Second time, just to be safe
-        Gtk.main_quit()
+            Gtk.main_quit()
 
     def on_menuitem_undo_activate(self, widget):
         self.undo(self)
@@ -1536,12 +1723,7 @@ class RemarkableWindow(Window):
         self.AboutDialog.show(self)
 
     def on_menuitem_markdown_tutorial_activate(self, widget):
-        # tutorial_path = "/usr/share/remarkable/media/MarkdownTutorial.md"
-        tutorial_path = self.media_path + "MarkdownTutorial.md"
-        try:
-            subprocess.Popen([sys.argv[0], tutorial_path])
-        except Exception as e:
-            print("Exception:", e, "could not launch remarkable process - ", sys.argv[0], tutorial_path)
+        self.open_path(self.media_path + "MarkdownTutorial.md")
 
     def on_menuitem_homepage_activate(self, widget):
         webbrowser.open_new_tab("http://remarkableapp.github.io")
@@ -1574,25 +1756,9 @@ class RemarkableWindow(Window):
     #         print("Warning: Remarkable could not connect to the internet to check for updates")
 
     def on_text_view_changed(self, widget):
-        start, end = self.text_buffer.get_bounds()
-        
-        if self.statusbar.get_visible():
-            self.update_status_bar(self)
-        else:  # statusbar not present, don't need to update/count words, etc.
-            pass
-        if self.live_preview.get_visible():
-            self.update_live_preview(self)
-            self.scrollPreviewTo(self)
-
-        else:  # Live preview not enabled, don't need to update the view
-            pass
-
-        # Update title to reflect changes
-        if self.text_buffer.get_modified():
-            title = self.window.get_title()
-            if title[0] != "*":
-                title = "*" + title
-                self.window.set_title(title)
+        # Kept for compatibility with older UI signal files; document buffers use
+        # _document_changed so inactive tabs do not render previews.
+        self._document_changed(self.active_document)
 
     """
         GtkTextView simply does not seem to handle visual word

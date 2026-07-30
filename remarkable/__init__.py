@@ -1,53 +1,59 @@
 # -*- Mode: Python; coding: utf-8; indent-tabs-mode: nil; tab-width: 4 -*-
-### BEGIN LICENSE
-# Copyright (C) 2024 <Jamie McGowan> <jamiemcgowan.dev@gmail.com>
-# Permission is hereby granted, free of charge, to any person obtaining a copy
-# of this software and associated documentation files (the "Software"), to deal
-# in the Software without restriction, including without limitation the rights
-# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-# copies of the Software, and to permit persons to whom the Software is
-# furnished to do so, subject to the following conditions:
-# 
-# The above copyright notice and this permission notice shall be included in
-# all copies or substantial portions of the Software.
-# 
-# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-# THE SOFTWARE.
-### END LICENSE
+"""Remarkable GTK application entry point."""
 
-import optparse, sys
+import optparse
+import sys
 from locale import gettext as _
 
 import gi
-gi.require_version('Gtk', '3.0')
-from gi.repository import Gtk # pylint: disable=E0611
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gio, Gtk
 
 from remarkable import RemarkableWindow
+from remarkable_lib import get_version, set_up_logging
 
-from remarkable_lib import set_up_logging, get_version
 
-def parse_options():
-    """Support for command line options"""
+def parse_options(arguments=None):
+    """Parse Remarkable options while leaving document paths for Gtk.Application."""
     parser = optparse.OptionParser(version="%%prog %s" % get_version())
-    parser.add_option(
-        "-v", "--verbose", action="count", dest="verbose",
-        help=_("Show debug messages (-vv debugs remarkable_lib also)"))
-    (options, args) = parser.parse_args()
-
+    parser.add_option("-v", "--verbose", action="count", dest="verbose",
+                      help=_("Show debug messages (-vv debugs remarkable_lib also)"))
+    options, paths = parser.parse_args(arguments)
     set_up_logging(options)
+    return paths
+
+
+class RemarkableApplication(Gtk.Application):
+    """Single-instance application which forwards files through GApplication."""
+
+    def __init__(self):
+        super().__init__(application_id="io.github.remarkableapp.Remarkable",
+                         flags=Gio.ApplicationFlags.HANDLES_OPEN)
+        self.window = None
+
+    def _ensure_window(self):
+        if self.window is None:
+            self.window = RemarkableWindow.RemarkableWindow()
+            self.window.set_application(self)
+            self.window.connect("destroy", self._window_destroyed)
+            self.window.show_all()
+            self.window.check_settings()
+        return self.window
+
+    def _window_destroyed(self, window):
+        self.window = None
+
+    def do_activate(self):
+        self._ensure_window().present()
+
+    def do_open(self, files, count, hint):
+        window = self._ensure_window()
+        window.open_paths([item.get_path() for item in files if item.get_path()])
+        window.present()
+
 
 def main():
-    'constructor for your class instances'
-    parse_options()
-
-    # Run the application.    
-    window = RemarkableWindow.RemarkableWindow()
-
-    window.show_all()
-    window.check_settings() # Load settings after app displayed to fix bugs!
-    Gtk.main()
+    paths = parse_options()
+    application = RemarkableApplication()
+    arguments = [sys.argv[0]] + paths
+    raise SystemExit(application.run(arguments))
